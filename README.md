@@ -65,6 +65,18 @@ ecosystems:
 The collector writes `periods` and `defaultPeriod` into `rankings.json`; the Viewer requires no separate period attribute. Custom periods require historical snapshots of at least that age. History retention scales to the longest configured period (plus five days). JSON input remains supported via `--config` for backward compatibility.
 
 
+## Optional community discussions
+
+Run `npx ecosystem-rankings community --limit 10` after collecting rankings.
+The command reads `data/rankings.json` and writes `data/community.json`.
+Use `--rankings` and `--output` to override paths. It searches Hacker News
+for direct GitHub repository links among the top N projects per category,
+deduplicates repositories, and retains prior entries on request failures.
+Results are a limited sample of discussions, not sentiment or total mentions.
+Schedule separately from ranking collection. To display results, add
+`community-src="/data/community.json"` to the web component.
+No community data is required for the standard viewer.
+
 ## Development
 
 Run `npm test` to execute the test suite.
