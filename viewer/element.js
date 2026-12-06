@@ -3,26 +3,18 @@ const number = value => Number(value).toLocaleString();
 const shortDate = value => { if (!value) return null; const d = new Date(value); return Number.isNaN(d.getTime()) ? null : d.getUTCFullYear(); };
 const recentPush = value => { if (!value) return null; const diff = Date.now() - new Date(value).getTime(); if (!Number.isFinite(diff)) return null; const days = Math.max(0, Math.floor(diff / 86400000)); return days === 0 ? '오늘 Push' : days < 30 ? days + '일 전 Push' : days < 365 ? Math.floor(days / 30) + '개월 전 Push' : Math.floor(days / 365) + '년 전 Push'; };
 const compact = value => Number(value).toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-const categoryLabel = category => category?.id === 'tmux-plugins' ? 'Tmux Plugins' : category?.name ?? '';
-const categoryGroups = [
-  ['터미널·셸 환경', ['terminal-emulators', 'shell-environments', 'shell-prompts', 'terminal-multiplexers']],
-  ['개발·탐색 도구', ['terminal-editors', 'terminal-file-managers', 'cli-search-tools', 'git-tui', 'cli-database-clients']],
-  ['시스템·운영 환경', ['window-managers', 'terminal-system-monitors', 'container-tui']],
-  ['AI 개발 생태계', ['ai-coding-agents', 'ai-agent-ecosystem']],
-  ['플러그인 생태계', ['neovim-plugins', 'tmux-plugins']]
-];
+const categoryLabel = category => category?.name ?? '';
 const groupedOptions = (categories, selected) => {
-  const byId = new Map(categories.map(c => [c.id, c]));
-  const seen = new Set();
+  const groups = new Map();
   const option = c => `<option value="${escape(c.id)}" ${c.id === selected ? 'selected' : ''}>${escape(categoryLabel(c))}</option>`;
-  const sections = categoryGroups.map(([label, ids]) => {
-    const matches = ids.map(id => byId.get(id)).filter(Boolean);
-    matches.forEach(c => seen.add(c.id));
-    return matches.length ? `<optgroup label="${escape(label)}">${matches.map(option).join('')}</optgroup>` : '';
-  });
-  const others = categories.filter(c => !seen.has(c.id));
-  if (others.length) sections.push(`<optgroup label="기타 분야">${others.map(option).join('')}</optgroup>`);
-  return sections.join('');
+  for (const category of categories) {
+    const label = typeof category.group === 'string' ? category.group.trim() : '';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(category);
+  }
+  return [...groups].map(([label, items]) => label
+    ? `<optgroup label="${escape(label)}">${items.map(option).join('')}</optgroup>`
+    : items.map(option).join('')).join('');
 };
 const loadingMarkup = () => {
   const rows = Array.from({ length: 6 }, () => '<div class="er-skeleton-row" aria-hidden="true"><span class="er-skeleton er-skeleton-rank"></span><div class="er-skeleton-info"><span class="er-skeleton er-skeleton-name"></span><span class="er-skeleton er-skeleton-description"></span><span class="er-skeleton er-skeleton-facts"></span></div><span class="er-skeleton er-skeleton-score"></span></div>');
