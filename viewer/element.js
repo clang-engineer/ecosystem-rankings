@@ -64,7 +64,7 @@ class EcosystemRankings extends HTMLElement {
       if (communitySrc) {
         try {
           const response = await fetch(communitySrc);
-          if (response.ok) { this.community = await response.json(); this.render(); }
+          if (response.ok) { this.community = await response.json(); }
         } catch (error) { console.warn('Community data unavailable:', error); }
       }
     } catch (error) {
@@ -104,7 +104,7 @@ class EcosystemRankings extends HTMLElement {
       ? '<p>등록된 분야가 없습니다.</p>'
       : !items.length
         ? `<p class="er-empty" role="status">${this.period === '0' ? '등록된 프로젝트가 없습니다.' : '이 기간의 기록을 수집하고 있습니다. 데이터가 쌓이면 순위가 표시됩니다.'}</p>`
-        : `<ol class="er-list">${items.map((item, i) => `<li class="er-item"><span class="er-rank">${String(i + 1).padStart(2, "0")}</span><div class="er-info"><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.id)}</a><div class="er-desc">${escape(item.description)}</div><div class="er-facts">${item.language ? `<span>${escape(item.language)}</span>` : ''}${Number.isFinite(item.forks) ? `<span title="Forks">⑂ ${compact(item.forks)}</span>` : ''}${shortDate(item.createdAt) ? `<span title="생성 연도">생성 ${shortDate(item.createdAt)}</span>` : ''}${recentPush(item.pushedAt) ? `<span title="마지막 Push">${escape(recentPush(item.pushedAt))}</span>` : ''}</div>${ownerInfo(item)}${communityInfo(item)}</div><span class="er-score">${this.period === '0' || fallback ? `<span>${number(item.stars)} ★</span>` : `<span>+${number(score(item))} <small class="er-inline-period">(${escape(this.period)}일)</small></span><small>누적 ${number(item.stars)} ★</small>`}</span></li>`).join('')}</ol>`;
+        : `<ol class="er-list">${items.map((item, i) => `<li class="er-item"><span class="er-rank">${String(i + 1).padStart(2, "0")}</span><div class="er-info"><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.id)}</a><div class="er-desc">${escape(item.description)}</div><div class="er-facts">${item.language ? `<span>${escape(item.language)}</span>` : ''}${Number.isFinite(item.forks) ? `<span title="Forks">⑂ ${compact(item.forks)}</span>` : ''}${shortDate(item.createdAt) ? `<span title="생성 연도">생성 ${shortDate(item.createdAt)}</span>` : ''}${recentPush(item.pushedAt) ? `<span title="마지막 Push">${escape(recentPush(item.pushedAt))}</span>` : ''}</div><button type="button" class="er-detail-trigger" data-project="${escape(item.id)}">상세 정보 ›</button></div><span class="er-score">${this.period === '0' || fallback ? `<span>${number(item.stars)} ★</span>` : `<span>+${number(score(item))} <small class="er-inline-period">(${escape(this.period)}일)</small></span><small>누적 ${number(item.stars)} ★</small>`}</span></li>`).join('')}</ol>`;
     this.innerHTML = `<style>
       ecosystem-rankings { display:block; color:var(--text-color,inherit); --er-border:var(--main-border-color,#dce0e5); --er-muted:var(--text-muted-color,#747b86); }
       ecosystem-rankings .er-shell { border:1px solid var(--er-border); border-radius:14px; overflow:hidden; background:var(--card-bg,transparent); }
@@ -130,8 +130,38 @@ class EcosystemRankings extends HTMLElement {
       ecosystem-rankings .er-score small { display:block; font-size:.7rem; color:var(--er-muted); font-weight:400; }\n      ecosystem-rankings .er-score .er-inline-period { display:inline; font-size:.72rem; }
       ecosystem-rankings .er-empty { padding:2.5rem 1rem; text-align:center; color:var(--er-muted); }
       ecosystem-rankings .er-criteria { position:relative; font-size:.75rem; color:var(--er-muted); }\n      ecosystem-rankings .er-criteria summary { cursor:pointer; width:max-content; font-weight:600; color:var(--text-color,inherit); }\n      ecosystem-rankings .er-criteria-body { position:absolute; z-index:10; right:0; top:calc(100% + .45rem); width:min(28rem,80vw); max-height:65vh; overflow:auto; background:var(--card-bg,var(--main-bg,#fff)); color:var(--text-color,inherit); border:1px solid var(--er-border); border-radius:8px; box-shadow:0 5px 18px rgba(0,0,0,.12); padding:.75rem 1rem; line-height:1.8; overflow-wrap:anywhere; }\n      ecosystem-rankings .er-criteria-body strong { margin-right:.5rem; }\n      ecosystem-rankings .er-criteria-body code { font-size:.75rem; white-space:normal; }\n      ecosystem-rankings .er-criteria-body p { margin:.4rem 0 0; }\n      ecosystem-rankings .er-footer { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; padding:.7rem 1.15rem; border-top:1px solid var(--er-border); font-size:.73rem; color:var(--er-muted); }
+      ecosystem-rankings .er-detail-trigger { border:0; background:transparent; color:var(--link-color,inherit); cursor:pointer; font-size:.75rem; padding:.3rem 0; }
+      ecosystem-rankings .er-project-dialog { width:min(42rem,calc(100% - 2rem)); max-height:85dvh; overflow:auto; padding:1.2rem; border:1px solid var(--er-border); border-radius:14px; background:var(--main-bg,Canvas); color:var(--text-color,CanvasText); }
+      ecosystem-rankings .er-project-dialog::backdrop { background:rgba(0,0,0,.55); }
+      ecosystem-rankings .er-dialog-header { display:flex; justify-content:space-between; align-items:center; gap:1rem; font-size:1.2rem; }
+      ecosystem-rankings .er-project-dialog button { background:transparent; color:inherit; border:1px solid var(--er-border); border-radius:6px; padding:.5rem .75rem; cursor:pointer; }
+      ecosystem-rankings .er-dialog-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.6rem; }
+      ecosystem-rankings .er-dialog-metrics strong { display:block; font-size:1.25rem; }
+      ecosystem-rankings .er-dialog-tabs { display:flex; flex-wrap:wrap; gap:.5rem; margin:1rem 0; }
+      ecosystem-rankings .er-dialog-tabs [aria-pressed="true"] { border-color:var(--link-color,#448aff); font-weight:700; }
+      ecosystem-rankings .er-dialog-panel { min-height:8rem; overflow-wrap:anywhere; }
+      @media(max-width:640px) { ecosystem-rankings .er-project-dialog { width:calc(100% - 1rem); max-height:94dvh; } }
       @media(max-width:640px) { ecosystem-rankings .er-toolbar { align-items:stretch; } ecosystem-rankings .er-controls { width:100%; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.5rem; } ecosystem-rankings label { width:100%; min-width:0; gap:.3rem; } ecosystem-rankings select { width:100%; min-width:0; flex:1; } ecosystem-rankings .er-meta { gap:.4rem .7rem; } ecosystem-rankings .er-meta .er-criteria { margin-left:0; } ecosystem-rankings .er-item { padding:.8rem; gap:.55rem; } ecosystem-rankings .er-rank { flex-basis:1.5rem; } }
     </style><div class="er-shell"><div class="er-toolbar"><div><div class="er-eyebrow">OPEN SOURCE / RANKINGS</div><div class="er-heading">Discover by ecosystem</div></div><div class="er-controls"><label>분야 <select data-category aria-label="랭킹 분야">${groupedOptions(categories, category?.id)}</select></label><label>기간 <select data-period aria-label="랭킹 기간">${(this.data.periods || [0,7,30]).map(id => `<option value="${id}" ${String(id) === this.period ? 'selected' : ''} >${id === 0 ? '전체' : id === 7 ? '주간 (7일)' : id === 30 ? '월간 (30일)' : id === 90 ? '분기 (90일)' : id + '일'}</option>`).join('')}</select></label></div></div><div class="er-meta"><span>${total}개 프로젝트 · ${rankingBasis}</span>${notice}${criteria}</div>${list}<div class="er-footer"><span>GitHub Stars · discovery ranking</span><span>Updated ${escape(this.data.updatedAt ? new Date(this.data.updatedAt).toLocaleDateString("ko-KR") : "—")}</span></div></div>`;
+    this.querySelectorAll('[data-project]').forEach(button => button.addEventListener('click', async () => {
+      const item = items.find(i => i.id === button.dataset.project);
+      if (!item) return;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'er-project-dialog';
+      dialog.setAttribute('aria-label', item.id);
+      dialog.innerHTML = `<form method="dialog" class="er-dialog-header"><strong>${escape(item.id)}</strong><button aria-label="닫기">×</button></form><p>${escape(item.description)}</p><div class="er-dialog-metrics"><span>Stars <strong>${number(item.stars)}</strong></span><span>Forks <strong>${Number.isFinite(item.forks)?number(item.forks):'—'}</strong></span><span>Created <strong>${shortDate(item.createdAt)||'—'}</strong></span></div><div class="er-dialog-tabs" role="group" aria-label="상세 정보">${['Overview','Owner','Community'].map(t=>`<button type="button" data-tab="${t}">${t}</button>`).join('')}</div><div class="er-dialog-panel"></div><p><a href="https://github.com/${item.id.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a></p>`;
+      this.append(dialog);
+      const panel = dialog.querySelector('.er-dialog-panel');
+      const overview = () => `<p>${escape(item.language || '—')} · ${escape(category.name)} · ${escape(recentPush(item.pushedAt)||'—')}</p><div class="er-history">${Object.entries(item.periods || {}).map(([days,delta])=>`<div>${escape(days)}일 Stars 변화: ${Number.isFinite(delta)?number(delta):'집계 중'}</div>`).join('')}</div>`;
+      const selectTab = tab => {
+        dialog.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===tab)));
+        panel.innerHTML = tab==='Owner' ? ownerInfo(item).replace('<details class="er-owner">','<details class="er-owner" open>') || '<p>Owner 정보 없음</p>' : tab==='Community' ? communityInfo(item).replace('<details class="er-owner">','<details class="er-owner" open>') || '<p>수집된 토론 없음 또는 미수집</p>' : overview();
+      };
+      dialog.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>selectTab(b.dataset.tab)));
+      dialog.addEventListener('close',()=>{dialog.remove();button.focus();},{once:true});
+      selectTab('Overview');
+      dialog.showModal();
+    }));
     this.querySelector('[data-category]')?.addEventListener('change', event => { this.category = event.target.value; this.render(); });
     this.querySelector('[data-period]')?.addEventListener('change', event => { this.period = event.target.value; this.render(); });
   }
