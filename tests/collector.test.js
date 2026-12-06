@@ -8,11 +8,12 @@ import { collect } from '../src/collector.js';
 test('collects GitHub topic data and computes week/month only with history', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ecosystem-rankings-'));
   const config = join(dir, 'ecosystems.json'), output = join(dir, 'rankings.json'), history = join(dir, 'history.json');
-  await writeFile(config, JSON.stringify({ ecosystems: [{ id: 'test', name: 'Test', source: 'github', topic: 'terminal-file-manager', limit: 2 }] }));
+  await writeFile(config, JSON.stringify({ ecosystems: [{ id: 'test', name: 'Test', group: ' Tools ', source: 'github', topic: 'terminal-file-manager', limit: 2 }] }));
   await writeFile(history, JSON.stringify([{id:'owner/tool',date:'2026-11-14',stars:10},{id:'owner/tool',date:'2026-10-22',stars:3}]));
   const fetchImpl = async () => ({ ok:true, json:async()=>({items:[{full_name:'owner/tool',name:'tool',description:'example',html_url:'https://github.com/owner/tool',stargazers_count:20}]}) });
   await collect({config,output,history,now:new Date('2026-11-21T00:00:00Z'),fetchImpl});
   const data=JSON.parse(await readFile(output,'utf8'));
+  assert.equal(data.categories[0].group, 'Tools');
   assert.equal(data.categories[0].items[0].periods['7'],10);
   assert.equal(data.categories[0].items[0].periods['30'],17);
 });
@@ -42,6 +43,7 @@ test('reads YAML periods and emits configured default', async () => {
   const fetchImpl = async () => ({ ok:true, json:async()=>({full_name:'owner/tool',name:'tool',description:'',html_url:'https://github.com/owner/tool',stargazers_count:20}) });
   await collect({config,output,history,now:new Date('2026-11-21T00:00:00Z'),fetchImpl});
   const data = JSON.parse(await readFile(output, 'utf8'));
+  assert.equal(Object.hasOwn(data.categories[0], 'group'), false);
   assert.deepEqual(data.periods, [7,30,0]);
   assert.equal(data.defaultPeriod, 7);
   assert.equal(data.categories[0].items[0].periods['7'], null);
