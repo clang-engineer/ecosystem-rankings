@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collect } from '../src/collector.js';
+import { collectCommunity } from '../src/community/collector.js';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cwd = process.cwd();
 const exists = async p => access(p).then(() => true, () => false);
@@ -21,8 +22,10 @@ try {
     console.log('Edit ecosystems.yml, then run: ecosystem-rankings collect');
   } else if (command === 'collect') {
     await collect({ config: resolve(cwd, option('--config', 'ecosystems.yml')), output: resolve(cwd, option('--output', 'data/rankings.json')), history: resolve(cwd, option('--history', 'data/history.json')), token: process.env.GITHUB_TOKEN });
+  } else if (command === 'community') {
+    await collectCommunity({rankings:resolve(cwd,option('--rankings','data/rankings.json')),output:resolve(cwd,option('--output','data/community.json')),limit:Number(option('--limit','10'))});
   } else {
-    console.log('Usage: ecosystem-rankings init | collect [--config path] [--output path] [--history path]');
+    console.log('Usage: ecosystem-rankings init | collect [--config path] [--output path] [--history path] | community [--rankings path] [--output path] [--limit n]');
     if (command) process.exitCode = 1;
   }
 } catch (error) { console.error(error.message); process.exitCode = 1; }
