@@ -60,6 +60,13 @@ class EcosystemRankings extends HTMLElement {
       const requested = Number(this.getAttribute('default-period') ?? this.data.defaultPeriod ?? 0);
       this.period = String((this.data.periods || [0,7,30]).map(Number).includes(requested) ? requested : 0);
       this.render();
+      const communitySrc = this.getAttribute('community-src');
+      if (communitySrc) {
+        try {
+          const response = await fetch(communitySrc);
+          if (response.ok) { this.community = await response.json(); this.render(); }
+        } catch (error) { console.warn('Community data unavailable:', error); }
+      }
     } catch (error) {
       this.innerHTML = '<p role="alert">랭킹 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>';
       console.error('ecosystem-rankings:', error);
@@ -67,6 +74,12 @@ class EcosystemRankings extends HTMLElement {
   }
   render() {
     const categories = this.data.categories;
+    const communityInfo = item => {
+      const entry = this.community?.projects?.[item.id.toLowerCase()];
+      const posts = (entry?.posts || []).filter(p => p.source === 'hacker-news' && /^\d+$/.test(p.id)).sort((a,b) => b.points-a.points).slice(0,5);
+      if (!posts.length) return '';
+      return `<details class="er-owner"><summary>Community · ${number(entry.posts.length)} discussions</summary><ul>${posts.map(p => `<li><a href="https://news.ycombinator.com/item?id=${escape(p.id)}" target="_blank" rel="noopener noreferrer">${escape(p.title)}</a><div>Hacker News · ${number(p.points)} points · ${number(p.comments)} comments · ${escape(String(p.publishedAt || '').slice(0,10))}</div></li>`).join('')}</ul></details>`;
+    };
     const ownerInfo = item => {
       const owner = this.data.owners?.[item.id.split('/')[0].toLowerCase()];
       if (!owner) return '';
@@ -91,7 +104,7 @@ class EcosystemRankings extends HTMLElement {
       ? '<p>등록된 분야가 없습니다.</p>'
       : !items.length
         ? `<p class="er-empty" role="status">${this.period === '0' ? '등록된 프로젝트가 없습니다.' : '이 기간의 기록을 수집하고 있습니다. 데이터가 쌓이면 순위가 표시됩니다.'}</p>`
-        : `<ol class="er-list">${items.map((item, i) => `<li class="er-item"><span class="er-rank">${String(i + 1).padStart(2, "0")}</span><div class="er-info"><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.id)}</a><div class="er-desc">${escape(item.description)}</div><div class="er-facts">${item.language ? `<span>${escape(item.language)}</span>` : ''}${Number.isFinite(item.forks) ? `<span title="Forks">⑂ ${compact(item.forks)}</span>` : ''}${shortDate(item.createdAt) ? `<span title="생성 연도">생성 ${shortDate(item.createdAt)}</span>` : ''}${recentPush(item.pushedAt) ? `<span title="마지막 Push">${escape(recentPush(item.pushedAt))}</span>` : ''}</div>${ownerInfo(item)}</div><span class="er-score">${this.period === '0' || fallback ? `<span>${number(item.stars)} ★</span>` : `<span>+${number(score(item))} <small class="er-inline-period">(${escape(this.period)}일)</small></span><small>누적 ${number(item.stars)} ★</small>`}</span></li>`).join('')}</ol>`;
+        : `<ol class="er-list">${items.map((item, i) => `<li class="er-item"><span class="er-rank">${String(i + 1).padStart(2, "0")}</span><div class="er-info"><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.id)}</a><div class="er-desc">${escape(item.description)}</div><div class="er-facts">${item.language ? `<span>${escape(item.language)}</span>` : ''}${Number.isFinite(item.forks) ? `<span title="Forks">⑂ ${compact(item.forks)}</span>` : ''}${shortDate(item.createdAt) ? `<span title="생성 연도">생성 ${shortDate(item.createdAt)}</span>` : ''}${recentPush(item.pushedAt) ? `<span title="마지막 Push">${escape(recentPush(item.pushedAt))}</span>` : ''}</div>${ownerInfo(item)}${communityInfo(item)}</div><span class="er-score">${this.period === '0' || fallback ? `<span>${number(item.stars)} ★</span>` : `<span>+${number(score(item))} <small class="er-inline-period">(${escape(this.period)}일)</small></span><small>누적 ${number(item.stars)} ★</small>`}</span></li>`).join('')}</ol>`;
     this.innerHTML = `<style>
       ecosystem-rankings { display:block; color:var(--text-color,inherit); --er-border:var(--main-border-color,#dce0e5); --er-muted:var(--text-muted-color,#747b86); }
       ecosystem-rankings .er-shell { border:1px solid var(--er-border); border-radius:14px; overflow:hidden; background:var(--card-bg,transparent); }
