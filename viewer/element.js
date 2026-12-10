@@ -99,13 +99,13 @@ class EcosystemRankings extends HTMLElement {
     const byMonthly = [...pool].filter(item=>Number.isFinite(monthly(item))).sort((a,b)=>monthly(b)-monthly(a)||b.stars-a.stars||a.id.localeCompare(b.id));
     const starRanks = new Map(byStars.map((item,i)=>[item.id,i+1]));
     const monthlyRanks = new Map(byMonthly.map((item,i)=>[item.id,i+1]));
-    const combined = item => (starRanks.get(item.id)+(monthlyRanks.get(item.id) ?? pool.length+1))/2;
+    const combined = item => (3*starRanks.get(item.id)+7*(monthlyRanks.get(item.id) ?? pool.length+1))/10;
     const value = item => this.period === 'combined' ? -combined(item) : this.period === 'monthly' ? monthly(item) : this.period === '0' ? item.stars : item.periods?.[this.period];
     const eligible = [...(category?.items || [])].filter(item => this.period === '0' || Number.isFinite(value(item)));
     const fallback = this.period !== '0' && eligible.length === 0 && (category?.items?.length || 0) > 0;
     const score = item => fallback ? item.stars : value(item);
     const items = (fallback ? [...category.items] : eligible).sort((a, b) => score(b) - score(a) || (this.period === 'combined' ? b.stars-a.stars : 0) || a.id.localeCompare(b.id));
-    const notice = this.period === 'combined' ? '<span title="분야 내 누적 Stars 순위와 월평균 Stars 순위의 평균. 생성일 미확인 항목은 월평균 최하위 다음 순위로 계산합니다.">ⓘ 누적 50% · 월평균 50%</span>' : this.period === 'monthly' ? (fallback ? '<span class="er-pending">생성일 정보 없음 · 누적 Stars순 임시 표시</span>' : '<span title="누적 Stars ÷ 운영 개월 수 (최소 1개월), 수집 기준일 기준">ⓘ 생성 이후 평균</span>') : fallback ? `<span class="er-pending" title="${escape(this.period)}일 전 기록이 없어 누적 Stars순으로 임시 표시합니다. 이력이 쌓이면 자동 전환됩니다." aria-label="${escape(this.period)}일 집계 중. 누적 Stars순 임시 표시">ⓘ ${escape(this.period)}일 집계 중</span>` : '';
+    const notice = this.period === 'combined' ? '<span title="분야 내 누적 Stars 순위 30%와 월평균 Stars 순위 70%의 가중평균. 생성일 미확인 항목은 월평균 최하위 다음 순위로 계산합니다.">ⓘ 누적 30% · 월평균 70%</span>' : this.period === 'monthly' ? (fallback ? '<span class="er-pending">생성일 정보 없음 · 누적 Stars순 임시 표시</span>' : '<span title="누적 Stars ÷ 운영 개월 수 (최소 1개월), 수집 기준일 기준">ⓘ 생성 이후 평균</span>') : fallback ? `<span class="er-pending" title="${escape(this.period)}일 전 기록이 없어 누적 Stars순으로 임시 표시합니다. 이력이 쌓이면 자동 전환됩니다." aria-label="${escape(this.period)}일 집계 중. 누적 Stars순 임시 표시">ⓘ ${escape(this.period)}일 집계 중</span>` : '';
     const total = category?.items?.length || 0;
     const rankingBasis = this.period === "combined" ? "종합 순위" : this.period === "0" || fallback ? "누적 GitHub Stars순" : this.period === "monthly" ? "월평균 Stars순" : `최근 ${this.period}일 Stars 증가량순`;
     const criteria = category?.discovery === 'topic'
