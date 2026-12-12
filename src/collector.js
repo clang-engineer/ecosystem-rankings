@@ -1,12 +1,13 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import YAML from 'yaml';
+import { collectAppStore } from './appstore.js';
 const readJson = async (path, fallback) => { const raw = await readFile(path, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; }); return raw.trim() ? JSON.parse(raw) : fallback; };
 const daysAgo = (date, days) => new Date(new Date(date).getTime() - days * 86400000).toISOString().slice(0, 10);
-function delta(history, id, days, today) {
+function delta(history, id, days, today, metric = 'stars') {
   const cutoff = daysAgo(today, days);
   const earlier = history.filter(row => row.id === id && row.date <= cutoff).sort((a,b) => b.date.localeCompare(a.date))[0];
-  return earlier ? history.find(row => row.id === id && row.date === today).stars - earlier.stars : null;
+  return earlier ? history.find(row => row.id === id && row.date === today)[metric] - earlier[metric] : null;
 }
 export async function collect({ config, output, history, token, fetchImpl = fetch, now = new Date() }) {
   const rawConfig = await readFile(config, 'utf8');
@@ -68,6 +69,12 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     return repoCache.get(key);
   };
   for (const category of settings.ecosystems) {
+    if (category.source === 'appstore') {
+      const items = await collectAppStore(category, {fetchImpl, previousItems: previousByCategory.get(category.id) || []});
+      for (const item of items) snapshots = snapshots.filter(row => !(row.id === item.id && row.date === date)).concat({id:item.id,date,ratingsCount:item.ratingsCount});
+      categories.push({id:category.id,name:category.name,group:category.group,source:'appstore',metric:'ratingsCount',country:category.country || 'us',searches:category.searches || [],items:items.map(item=>({...item,periods:Object.fromEntries(positive.map(days=>[String(days),delta(snapshots,item.id,days,date,'ratingsCount')]))}))});
+      continue;
+    }
     if (category.source !== 'github' || (category.topic && !/^[a-z0-9-]+$/i.test(category.topic))) throw Error(`Unsupported source or topic: ${category.id}`);
     const repositories = category.repositories ?? [];
     const exclude = category.exclude ?? [];
@@ -184,7 +191,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   // Owner metadata is shared across categories and refreshed weekly.
   const owners = {};
   const ownerNames = new Map();
-  for (const category of categories) for (const item of category.items) {
+  for (const category of categories.filter(c => c.source === 'github')) for (const item of category.items) {
     const login = item.id.split('/')[0];
     ownerNames.set(login.toLowerCase(), login);
   }
