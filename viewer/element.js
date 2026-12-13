@@ -63,18 +63,35 @@ class EcosystemRankings extends HTMLElement {
       this.category = this.data.categories[0]?.id;
       const requested = String(this.getAttribute('default-period') ?? 'combined');
       this.period = ['combined','monthly',...(this.data.periods || [0,7,30]).map(String)].includes(requested) ? requested : 'combined';
+      await this.loadCategory(this.category);
       this.render();
-      const communitySrc = this.getAttribute('community-src');
-      if (communitySrc) {
-        try {
-          const response = await fetch(communitySrc);
-          if (response.ok) { this.community = await response.json(); }
-        } catch (error) { console.warn('Community data unavailable:', error); }
-      }
+
     } catch (error) {
       this.innerHTML = '<p role="alert">랭킹 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>';
       console.error('ecosystem-rankings:', error);
     }
+  }
+  async loadCategory(id) {
+    const category = this.data.categories.find(c => c.id === id);
+    if (!category || Array.isArray(category.items) || !category.src) return;
+    const url = new URL(category.src, new URL(this.getAttribute('src'), document.baseURI));
+    url.search = new URL(this.getAttribute('src'), document.baseURI).search;
+    const response = await fetch(url);
+    if (!response.ok) throw Error('Category HTTP ' + response.status);
+    const data = await response.json();
+    if (!Array.isArray(data.items)) throw Error('Invalid category data');
+    category.items = data.items;
+  }
+  async loadDetail(tab) {
+    const owner = tab === 'Owner';
+    if (owner ? this.data.owners : this.community) return;
+    const src = this.getAttribute(owner ? 'owners-src' : 'community-src');
+    if (!src) return;
+    const response = await fetch(src);
+    if (!response.ok) throw Error('Detail HTTP ' + response.status);
+    const data = await response.json();
+    if (owner) this.data.owners = data.owners || {};
+    else this.community = data;
   }
   render() {
     const categories = this.data.categories;
@@ -219,8 +236,16 @@ class EcosystemRankings extends HTMLElement {
       this.append(dialog);
       const panel = dialog.querySelector('.er-dialog-panel');
       const overview = () => `<section class="er-detail-section"><h3>Star growth</h3><div class="er-detail-grid">${metric("월평균 Stars",Number.isFinite(monthly(item))?number(Math.round(monthly(item))):"—")}</div><div class="er-detail-grid">${Object.entries(item.periods || {}).filter(([days])=>Number(days)>0).map(([days,delta])=>metric(days+'일',Number.isFinite(delta)?(delta>0?'+':'')+number(delta):'집계 중')).join('') || '<p>수집 이력 없음</p>'}</div><h3>Repository</h3><dl class="er-repo-facts">${[['Language',item.language],['Created',shortDate(item.createdAt)],['Last push',item.pushedAt?String(item.pushedAt).slice(0,10):null],['Category',category.name]].map(([label,value])=>`<div><dt>${escape(label)}</dt><dd>${escape(value||'—')}</dd></div>`).join('')}</dl></section>`;
-      const selectTab = tab => {
+      let tabRequest = 0;
+      const selectTab = async tab => {
+        const request = ++tabRequest;
         dialog.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===tab)));
+        if (tab === 'Owner' || tab === 'Community') {
+          panel.textContent = '불러오는 중…';
+          try { await this.loadDetail(tab); }
+          catch (error) { if (request === tabRequest && panel.isConnected) panel.textContent = '정보를 불러오지 못했습니다. 탭을 다시 선택해 주세요.'; return; }
+          if (request !== tabRequest || !panel.isConnected) return;
+        }
         panel.innerHTML = tab==='Owner' ? ownerInfo(item) || '<p>Owner 정보 없음</p>' : tab==='Community' ? communityInfo(item) || '<p>수집된 토론 없음 또는 미수집</p>' : overview();
       };
       dialog.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>selectTab(b.dataset.tab)));
@@ -228,7 +253,7 @@ class EcosystemRankings extends HTMLElement {
       selectTab('Overview');
       if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
     }));
-    this.querySelector('[data-category]')?.addEventListener('change', event => { this.category = event.target.value; this.render(); });
+    this.querySelector('[data-category]')?.addEventListener('change', async event => { const id = event.target.value; this.category = id; try { await this.loadCategory(id); if (this.category === id) this.render(); } catch (error) { console.error(error); if (this.category === id) { this.category = this.data.categories.find(c => Array.isArray(c.items))?.id; this.render(); } } });
     this.querySelector('[data-period]')?.addEventListener('change', event => { this.period = event.target.value; this.render(); });
   }
 }
