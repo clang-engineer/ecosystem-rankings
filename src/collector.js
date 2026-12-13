@@ -185,7 +185,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     }
     // Keep previously discovered repositories even when they fall out of search results.
     // Refresh live Stars instead of copying stale values from the previous output.
-    if (mode === 'topic') {
+    if (mode === 'topic' && category.retain_previous !== false) {
       const excluded = new Set(exclude.map(name => name.toLowerCase()));
       const missing = previousItems.filter(item => item.id && !merged.has(item.id.toLowerCase()) && !excluded.has(item.id.toLowerCase()));
       for (const item of missing) {
