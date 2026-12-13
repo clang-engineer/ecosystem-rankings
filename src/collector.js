@@ -30,15 +30,21 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   const MAX_PREVIOUS_REFRESHES = 24;
   let previousRefreshes = 0;
   let lastSearchAt = 0;
+  const metrics = { requests: 0, searchWaitMs: 0, retryWaitMs: 0, requestMs: 0 };
+  const startedAt = Date.now();
+  const report = (label, start, before) => console.log('[collect] ' + label + ' ' + JSON.stringify({ elapsedMs: Date.now() - start, ...Object.fromEntries(Object.keys(metrics).map(key => [key, metrics[key] - (before[key] || 0)])) }));
   const throttleSearch = async () => {
     if (fetchImpl !== fetch) return; // unit tests use a mock transport
     const wait = Math.max(0, 2200 - (Date.now() - lastSearchAt));
-    if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    if (wait) { metrics.searchWaitMs += wait; await new Promise(resolve => setTimeout(resolve, wait)); }
     lastSearchAt = Date.now();
   };
   const fetchWithRateLimitRetry = async (url, options) => {
     for (let attempt = 0; ; attempt++) {
+      metrics.requests++;
+      const requestStart = Date.now();
       const response = await fetchImpl(url, options);
+      metrics.requestMs += Date.now() - requestStart;
       if (attempt === 2 || ![403, 429].includes(response.status)) return response;
 
       const headers = response.headers;
@@ -55,6 +61,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
           : 60000 * (attempt + 1);
       if (delay > 120000) return response;
       await response.body?.cancel();
+      metrics.retryWaitMs += delay + 1000;
       await new Promise(resolve => setTimeout(resolve, delay + 1000));
     }
   };
@@ -69,6 +76,8 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     return repoCache.get(key);
   };
   for (const category of settings.ecosystems) {
+    const categoryStart = Date.now(), before = { ...metrics };
+    try {
     if (category.source === 'appstore') {
       const items = await collectAppStore(category, {fetchImpl, previousItems: previousByCategory.get(category.id) || []});
       for (const item of items) snapshots = snapshots.filter(row => !(row.id === item.id && row.date === date)).concat({id:item.id,date,ratingsCount:item.ratingsCount});
@@ -189,6 +198,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     const items = [...merged.values()].filter(item => Number.isFinite(item.stars) && item.stars >= minStars && !matchesExclusion(item)).sort((a,b) => b.stars - a.stars || a.id.localeCompare(b.id));
     for (const item of items) if (!staleIds.has(item.id.toLowerCase())) snapshots = snapshots.filter(row => !(row.id === item.id && row.date === date)).concat({ id: item.id, date, stars: item.stars });
     categories.push({ id: category.id, name: category.name, ...(typeof category.group === 'string' && category.group.trim() ? { group: category.group.trim() } : {}), source: 'github', topic: category.topic || null, searches: mode === 'topic' ? searches : [], readmeSearches: mode === 'topic' ? readmeSearches : [], readmeStats, searchSort: mode === 'topic' ? 'stars' : null, searchLimit: mode === 'topic' ? limit : null, minStars, discovery: mode, metric: 'stars', items: items.map(item => ({ ...item, description: Array.from(String(item.description || '').trim()).slice(0, 500).join(''), periods: Object.fromEntries(positive.map(days => [String(days), staleIds.has(item.id.toLowerCase()) ? null : delta(snapshots,item.id,days,date)])) })) });
+    } finally { report(category.id, categoryStart, before); }
   }
   // Owner metadata is shared across categories and refreshed weekly.
   const owners = {};
@@ -198,6 +208,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     ownerNames.set(login.toLowerCase(), login);
   }
   const ownerHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'ecosystem-rankings', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  const ownerStart = Date.now(), ownerBefore = { ...metrics };
   let ownerRequests = 0;
   const ownerQueue = [...ownerNames].sort(([a], [b]) => {
     const age = key => previous.owners?.[key]?.fetchedAt || '';
@@ -233,10 +244,12 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       console.warn('Owner metadata unavailable for ' + login + ': ' + error.message);
     }
   }
-  snapshots = snapshots.filter(row => row.date >= daysAgo(date, maxDays + 5));
+  report('owners', ownerStart, ownerBefore);
+  snapshots = snapshots.filter(row => row.date >= daysAgo(date, maxDays + 7));
   await mkdir(dirname(output), { recursive: true });
   await mkdir(dirname(history), { recursive: true });
   await writeFile(history, JSON.stringify(snapshots,null,2)+'\n');
   await writeFile(output, JSON.stringify({ updatedAt: now.toISOString(), periods, defaultPeriod, categories, owners },null,2)+'\n');
+  report('total', startedAt, {});
   console.log(`Collected ${categories.length} categories into ${output}`);
 }
