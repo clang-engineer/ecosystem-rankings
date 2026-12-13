@@ -96,14 +96,12 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     let searches = category.searches ?? [];
     if (!Array.isArray(searches) || searches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150)) throw Error(`Invalid searches for ${category.id}`);
     searches = [...new Set(searches.map(q => q.trim()))];
-    if (searches.length > 50) throw Error(`Too many searches for ${category.id}: maximum 50 unique queries`);
     const limit = Math.min(1000, Math.max(1, Math.floor(Number(category.limit) || 20)));
     const minStars = category.min_stars ?? 0;
     if (!Number.isInteger(minStars) || minStars < 0) throw Error(`Invalid min_stars for ${category.id}`);
     let readmeSearches = category.readme_searches ?? [];
     if (!Array.isArray(readmeSearches) || readmeSearches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150 || /\bin:/.test(q))) throw Error('Invalid readme_searches');
     readmeSearches = [...new Set(readmeSearches.map(q => q.trim()))];
-    if (readmeSearches.length > 50) throw Error(`Too many README searches for ${category.id}: maximum 50 unique queries`);
     const headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'ecosystem-rankings', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
     const request = async url => {
       const response = await fetchWithRateLimitRetry(url, { headers });
