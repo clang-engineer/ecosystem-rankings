@@ -30,6 +30,8 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   const MAX_PREVIOUS_REFRESHES = 24;
   let previousRefreshes = 0;
   let lastSearchAt = 0;
+  let apiCalls = 0, throttleMs = 0, retryMs = 0;
+  const collectStarted = Date.now();
   const metrics = { requests: 0, searchWaitMs: 0, retryWaitMs: 0, requestMs: 0 };
   const startedAt = Date.now();
   const report = (label, start, before) => console.log('[collect] ' + label + ' ' + JSON.stringify({ elapsedMs: Date.now() - start, ...Object.fromEntries(Object.keys(metrics).map(key => [key, metrics[key] - (before[key] || 0)])) }));
@@ -43,6 +45,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     for (let attempt = 0; ; attempt++) {
       metrics.requests++;
       const requestStart = Date.now();
+      apiCalls++;
       const response = await fetchImpl(url, options);
       metrics.requestMs += Date.now() - requestStart;
       if (attempt === 2 || ![403, 429].includes(response.status)) return response;
@@ -62,6 +65,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       if (delay > 120000) return response;
       await response.body?.cancel();
       metrics.retryWaitMs += delay + 1000;
+      retryMs += delay + 1000;
       await new Promise(resolve => setTimeout(resolve, delay + 1000));
     }
   };
@@ -75,7 +79,10 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     })());
     return repoCache.get(key);
   };
+  let categoryStarted = collectStarted, categoryCalls = 0, previousCategory = null;
+  const logCategory = () => { if (previousCategory) console.log(`[collect] ${previousCategory}: ${Date.now()-categoryStarted}ms, ${apiCalls-categoryCalls} API calls`); };
   for (const category of settings.ecosystems) {
+    logCategory(); previousCategory = category.id; categoryStarted = Date.now(); categoryCalls = apiCalls;
     const categoryStart = Date.now(), before = { ...metrics };
     try {
     if (category.source === 'appstore') {
@@ -207,6 +214,8 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     const login = item.id.split('/')[0];
     ownerNames.set(login.toLowerCase(), login);
   }
+  logCategory();
+  const ownerStarted = Date.now(), ownerCalls = apiCalls;
   const ownerHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'ecosystem-rankings', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   const ownerStart = Date.now(), ownerBefore = { ...metrics };
   let ownerRequests = 0;
