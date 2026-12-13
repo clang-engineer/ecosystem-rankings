@@ -19,7 +19,7 @@ runs:
     - shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-      run: npm install --prefix "$ACTION_PATH" --omit=dev --no-audit --no-fund
+      run: npm ci --prefix "$ACTION_PATH" --omit=dev --ignore-scripts --no-audit --no-fund
     - shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}

@@ -1,9 +1,64 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { collectAppStore } from './appstore.js';
+import { validateHerdrPlugin } from './herdr.js';
 const readJson = async (path, fallback) => { const raw = await readFile(path, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; }); return raw.trim() ? JSON.parse(raw) : fallback; };
 const daysAgo = (date, days) => new Date(new Date(date).getTime() - days * 86400000).toISOString().slice(0, 10);
+const repositoryId = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+function policyHash(category) {
+  // Presentation, publication checks and retention do not change classification.
+  const ignored = new Set(['name', 'group', 'retain_previous', 'expected_repositories', 'allow_empty']);
+  const policy = Object.fromEntries(Object.entries(category).filter(([key]) => !ignored.has(key)));
+  return createHash('sha256').update(JSON.stringify(canonical({ version: 1, policy }))).digest('hex');
+}
+function assertRepository(repo, context) {
+  if (!repo || typeof repo.full_name !== 'string' || !repositoryId.test(repo.full_name)
+    || typeof repo.name !== 'string' || !repo.name.trim()
+    || !Number.isInteger(repo.stargazers_count) || repo.stargazers_count < 0
+    || typeof repo.archived !== 'boolean' || typeof repo.fork !== 'boolean') {
+    throw Error(`Malformed GitHub repository in ${context}`);
+  }
+  return repo;
+}
+function assertSearchResult(result, context, page = 1) {
+  if (!result || !Array.isArray(result.items)
+    || typeof result.incomplete_results !== 'boolean'
+    || !Number.isInteger(result.total_count) || result.total_count < 0) {
+    throw Error(`Malformed GitHub search response for ${context}`);
+  }
+  for (const repo of result.items) assertRepository(repo, context);
+  if (result.incomplete_results) throw Object.assign(Error(`Incomplete GitHub search results for ${context}`), { code: 'GITHUB_SEARCH_INCOMPLETE' });
+  if (result.items.length > result.total_count || (page === 1 && result.total_count > 0 && result.items.length === 0)) {
+    throw Error(`Malformed GitHub search response for ${context}: total_count contradicts returned items`);
+  }
+  return result.items;
+}
+function normalize(repo, observedAt) {
+  return { id: repo.full_name, name: repo.name, description: repo.description || '', url: repo.html_url,
+    stars: repo.stargazers_count, forks: repo.forks_count ?? null, createdAt: repo.created_at ?? null,
+    pushedAt: repo.pushed_at ?? null, updatedAt: repo.updated_at ?? null, language: repo.language ?? null,
+    license: repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION' ? repo.license.spdx_id : null,
+    topics: repo.topics ?? [], homepage: repo.homepage || null, archived: !!repo.archived, fork: !!repo.fork,
+    stale: false, lastObservedAt: observedAt };
+}
+function validatePublication(category, config, previous, quality) {
+  if (quality.reject_empty && config.allow_empty !== true && category.items.length === 0) {
+    throw Error(`Quality check failed for ${category.id}: empty category (set allow_empty only when intentional)`);
+  }
+  const ids = new Set(category.items.map(item => item.id.toLowerCase()));
+  const missing = (config.expected_repositories || []).filter(id => !ids.has(id.toLowerCase()));
+  if (missing.length) throw Error(`Quality check failed for ${category.id}: missing expected repositories: ${missing.join(', ')}`);
+  if (quality.max_drop_fraction != null && previous?.policyHash === category.policyHash && previous.items?.length) {
+    const drop = (previous.items.length - category.items.length) / previous.items.length;
+    if (drop > quality.max_drop_fraction) {
+      throw Error(`Quality check failed for ${category.id}: item count dropped from ${previous.items.length} to ${category.items.length} with unchanged policy`);
+    }
+  }
+}
 function delta(history, id, days, today, metric = 'stars') {
   const cutoff = daysAgo(today, days);
   const earlier = history.filter(row => row.id === id && row.date <= cutoff).sort((a,b) => b.date.localeCompare(a.date))[0];
@@ -19,19 +74,32 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   const positive = periods.filter(n => n > 0);
   const maxDays = Math.max(0, ...positive);
   if (!Array.isArray(settings?.ecosystems)) throw Error('Config requires ecosystems array');
+  const quality = settings.quality ?? {};
+  if (!quality || Array.isArray(quality) || typeof quality !== 'object'
+    || (quality.reject_empty != null && typeof quality.reject_empty !== 'boolean')
+    || (quality.max_drop_fraction != null && (!Number.isFinite(quality.max_drop_fraction) || quality.max_drop_fraction < 0 || quality.max_drop_fraction > 1))) {
+    throw Error('Invalid quality settings');
+  }
+  const ownerRefreshLimit = settings.owner_refresh_limit ?? 100;
+  if (!Number.isInteger(ownerRefreshLimit) || ownerRefreshLimit < 0 || ownerRefreshLimit > 100) throw Error('owner_refresh_limit must be an integer from 0 to 100');
+  for (const category of settings.ecosystems) {
+    if (category.allow_empty != null && typeof category.allow_empty !== 'boolean') throw Error(`Invalid allow_empty for ${category.id}`);
+    if (category.expected_repositories != null && (!Array.isArray(category.expected_repositories) || category.expected_repositories.some(id => typeof id !== 'string' || !repositoryId.test(id)))) throw Error(`Invalid expected_repositories for ${category.id}`);
+    if (category.retain_previous != null && ![true, false, 'validated'].includes(category.retain_previous)) throw Error(`Invalid retain_previous for ${category.id}`);
+    if (category.validation != null && category.validation !== 'herdr-plugin') throw Error(`Unsupported validation for ${category.id}`);
+  }
   const date = now.toISOString().slice(0,10);
+  const observedAt = now.toISOString();
   let snapshots = await readJson(history, []);
   const previous = await readJson(output, { categories: [] });
-  const previousByCategory = new Map((previous.categories || []).map(category => [category.id, category.items || []]));
+  const previousByCategory = new Map((previous.categories || []).map(category => [category.id, category]));
   const categories = [];
+  const githubStates = [];
   const repoCache = new Map();
   const readmeCache = new Map();
   const MAX_README_CHECKS = 12;
   const MAX_PREVIOUS_REFRESHES = 24;
-  let previousRefreshes = 0;
   let lastSearchAt = 0;
-  let apiCalls = 0, throttleMs = 0, retryMs = 0;
-  const collectStarted = Date.now();
   const metrics = { requests: 0, searchWaitMs: 0, retryWaitMs: 0, requestMs: 0 };
   const startedAt = Date.now();
   const report = (label, start, before) => console.log('[collect] ' + label + ' ' + JSON.stringify({ elapsedMs: Date.now() - start, ...Object.fromEntries(Object.keys(metrics).map(key => [key, metrics[key] - (before[key] || 0)])) }));
@@ -45,7 +113,6 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     for (let attempt = 0; ; attempt++) {
       metrics.requests++;
       const requestStart = Date.now();
-      apiCalls++;
       const response = await fetchImpl(url, options);
       metrics.requestMs += Date.now() - requestStart;
       if (attempt === 2 || ![403, 429].includes(response.status)) return response;
@@ -65,7 +132,6 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       if (delay > 120000) return response;
       await response.body?.cancel();
       metrics.retryWaitMs += delay + 1000;
-      retryMs += delay + 1000;
       await new Promise(resolve => setTimeout(resolve, delay + 1000));
     }
   };
@@ -75,20 +141,16 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       const response = await fetchWithRateLimitRetry('https://api.github.com/repos/' + id.split('/').map(encodeURIComponent).join('/'), { headers });
       if (response.status === 404 || response.status === 410) return null;
       if (!response.ok) throw Error('GitHub API ' + response.status + ' refreshing ' + id + ': ' + (await response.text()).slice(0,180));
-      return response.json();
+      return assertRepository(await response.json(), id);
     })());
     return repoCache.get(key);
   };
-  let categoryStarted = collectStarted, categoryCalls = 0, previousCategory = null;
-  const logCategory = () => { if (previousCategory) console.log(`[collect] ${previousCategory}: ${Date.now()-categoryStarted}ms, ${apiCalls-categoryCalls} API calls`); };
   for (const category of settings.ecosystems) {
-    logCategory(); previousCategory = category.id; categoryStarted = Date.now(); categoryCalls = apiCalls;
     const categoryStart = Date.now(), before = { ...metrics };
     try {
     if (category.source === 'appstore') {
-      const items = await collectAppStore(category, {fetchImpl, previousItems: previousByCategory.get(category.id) || []});
-      for (const item of items) snapshots = snapshots.filter(row => !(row.id === item.id && row.date === date)).concat({id:item.id,date,ratingsCount:item.ratingsCount});
-      categories.push({id:category.id,name:category.name,group:category.group,source:'appstore',metric:'ratingsCount',country:category.country || 'us',searches:category.searches || [],items:items.map(item=>({...item,periods:Object.fromEntries(positive.map(days=>[String(days),delta(snapshots,item.id,days,date,'ratingsCount')]))}))});
+      const items = await collectAppStore(category, {fetchImpl, previousItems: previousByCategory.get(category.id)?.items || []});
+      categories.push({id:category.id,name:category.name,group:category.group,source:'appstore',metric:'ratingsCount',country:category.country || 'us',searches:category.searches || [],policyHash:policyHash(category),items});
       continue;
     }
     if (category.source !== 'github' || (category.topic && !/^[a-z0-9-]+$/i.test(category.topic))) throw Error(`Unsupported source or topic: ${category.id}`);
@@ -124,28 +186,50 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       if (!response.ok) throw Error(`GitHub API ${response.status}: ${(await response.text()).slice(0,180)}`);
       return response.json();
     };
-    const normalize = repo => ({ id: repo.full_name, name: repo.name, description: repo.description || '', url: repo.html_url, stars: repo.stargazers_count, forks: repo.forks_count ?? null, createdAt: repo.created_at ?? null, pushedAt: repo.pushed_at ?? null, updatedAt: repo.updated_at ?? null, language: repo.language ?? null, license: repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION' ? repo.license.spdx_id : null, topics: repo.topics ?? [], homepage: repo.homepage || null });
     const queries = mode === 'topic' ? [...new Set([...(category.topic ? [`topic:${category.topic}`] : []), ...searches])] : [];
     const merged = new Map();
-    const previousItems = previousByCategory.get(category.id) || [];
+    const previousCategoryData = previousByCategory.get(category.id);
+    const previousItems = previousCategoryData?.items || [];
     let readmeChecks = 0;
-    const staleIds = new Set();
     const searchRepositories = async query => {
       const items = [];
+      const seen = new Set();
       const perPage = Math.min(100, limit);
-      const q = encodeURIComponent(query + (minStars ? ` stars:>=${minStars}` : ''));
+      // Filtering before pagination prevents archived projects and forks from
+      // consuming the discovery window. Local filtering still applies below.
+      const q = encodeURIComponent(query
+        + (/\bfork:/i.test(query) ? '' : ' fork:false')
+        + (/\barchived:/i.test(query) ? '' : ' archived:false')
+        + (minStars ? ` stars:>=${minStars}` : ''));
       for (let page = 1; items.length < limit; page++) {
-        await throttleSearch();
-        const result = await request(`https://api.github.com/search/repositories?q=${q}&sort=stars&order=desc&per_page=${perPage}${page > 1 ? `&page=${page}` : ''}`);
-        const batch = result.items || [];
+        let result, batch;
+        for (let attempt = 0; ; attempt++) {
+          await throttleSearch();
+          result = await request(`https://api.github.com/search/repositories?q=${q}&sort=stars&order=desc&per_page=${perPage}${page > 1 ? `&page=${page}` : ''}`);
+          try {
+            batch = assertSearchResult(result, `${category.id}: ${query}, page ${page}`, page);
+            batch = [...new Map(batch.map(repo => [repo.full_name.toLowerCase(), repo])).values()].filter(repo => !seen.has(repo.full_name.toLowerCase()));
+            const required = Math.min(perPage, Math.max(0, Math.min(limit, result.total_count) - items.length));
+            if (batch.length < required) {
+              throw Object.assign(Error(`Incomplete GitHub search page for ${category.id}: ${query}, page ${page}: expected at least ${required} distinct repositories, got ${batch.length}`), { code: 'GITHUB_SEARCH_INCOMPLETE' });
+            }
+            break;
+          } catch (error) {
+            if (error.code !== 'GITHUB_SEARCH_INCOMPLETE' || attempt === 2) throw error;
+          }
+        }
+        for (const repo of batch) {
+          seen.add(repo.full_name.toLowerCase());
+          repoCache.set(repo.full_name.toLowerCase(), Promise.resolve(repo));
+        }
         items.push(...batch);
-        if (batch.length < perPage || (Number.isFinite(result.total_count) && items.length >= result.total_count)) break;
+        if (items.length >= result.total_count) break;
       }
       return items.slice(0, limit);
     };
     for (const query of queries) {
       for (const repo of await searchRepositories(query)) {
-        if (!repo.archived && !repo.fork) merged.set(repo.full_name.toLowerCase(), normalize(repo));
+        if (!repo.archived && !repo.fork) merged.set(repo.full_name.toLowerCase(), normalize(repo, observedAt));
       }
     }
     // README results are only candidates: verify that the repository introduces itself
@@ -172,7 +256,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
         if (!introLines.includes(expected)) continue;
         // Do not reject candidates based on generic words such as plugin or theme.
         // These terms can be legitimate in other ecosystem categories.
-        merged.set(repo.full_name.toLowerCase(), normalize(repo));
+        merged.set(repo.full_name.toLowerCase(), normalize(repo, observedAt));
         readmeStats.accepted++;
       }
     }
@@ -180,32 +264,98 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       const key = name.toLowerCase();
       if (!merged.has(key)) {
         const repo = await fetchRepo(name, headers);
-        if (repo && !repo.archived && !repo.fork) merged.set(repo.full_name.toLowerCase(), normalize(repo));
+        if (repo && !repo.archived && !repo.fork) merged.set(repo.full_name.toLowerCase(), normalize(repo, observedAt));
       }
     }
-    // Keep previously discovered repositories even when they fall out of search results.
-    // Refresh live Stars instead of copying stale values from the previous output.
-    if (mode === 'topic' && category.retain_previous !== false) {
-      const excluded = new Set(exclude.map(name => name.toLowerCase()));
-      const missing = previousItems.filter(item => item.id && !merged.has(item.id.toLowerCase()) && !excluded.has(item.id.toLowerCase()));
-      for (const item of missing) {
-        // Retain known repositories without issuing hundreds of individual API calls.
-        // Their Stars remain at the last observed value until refreshed by search or a later run.
-        if (previousRefreshes >= MAX_PREVIOUS_REFRESHES) {
-          merged.set(item.id.toLowerCase(), { ...item });
-          staleIds.add(item.id.toLowerCase());
+    const hash = policyHash(category);
+    const excluded = new Set(exclude.map(name => name.toLowerCase()));
+    const eligible = item => typeof item.id === 'string' && repositoryId.test(item.id)
+      && !item.archived && !item.fork && !excluded.has(item.id.toLowerCase())
+      && Number.isFinite(item.stars) && item.stars >= minStars && !matchesExclusion(item);
+    const result = { id: category.id, name: category.name, ...(typeof category.group === 'string' && category.group.trim() ? { group: category.group.trim() } : {}), source: 'github', topic: category.topic || null, searches: mode === 'topic' ? searches : [], readmeSearches: mode === 'topic' ? readmeSearches : [], readmeStats, searchSort: mode === 'topic' ? 'stars' : null, searchLimit: mode === 'topic' ? limit : null, minStars, discovery: mode, metric: 'stars', policyHash: hash, items: [] };
+    categories.push(result);
+    githubStates.push({ category, result, merged, eligible, previousItems, previousCategoryData, headers, request });
+    } finally { report(category.id, categoryStart, before); }
+  }
+  // Discover every category first, then refresh missing repositories globally in
+  // observation-age order. The per-run budget cannot starve later categories.
+  const retentionStart = Date.now(), retentionBefore = { ...metrics };
+  const retained = new Map();
+  for (const state of githubStates) {
+    const { category, result, merged, previousItems, previousCategoryData, eligible } = state;
+    if (result.discovery !== 'topic' || category.retain_previous === false) continue;
+    if (category.retain_previous === 'validated' && previousCategoryData?.policyHash !== result.policyHash) continue;
+    for (const item of previousItems) {
+      if (!eligible(item) || merged.has(item.id.toLowerCase())) continue;
+      const key = item.id.toLowerCase();
+      const lastObservedAt = item.lastObservedAt || previous.updatedAt || null;
+      if (!retained.has(key)) retained.set(key, []);
+      retained.get(key).push({ state, item, lastObservedAt });
+    }
+  }
+  const retainedQueue = [...retained].sort(([a, aa], [b, bb]) => {
+    const age = entries => Math.min(...entries.map(entry => Date.parse(entry.lastObservedAt) || 0));
+    return age(aa) - age(bb) || a.localeCompare(b);
+  });
+  let previousRefreshes = 0;
+  for (const [key, entries] of retainedQueue) {
+    const refresh = repoCache.has(key) || previousRefreshes < MAX_PREVIOUS_REFRESHES;
+    if (refresh) {
+      if (!repoCache.has(key)) previousRefreshes++;
+      const repo = await fetchRepo(entries[0].item.id, entries[0].state.headers);
+      for (const { state } of entries) {
+        if (repo && !repo.archived && !repo.fork) state.merged.set(repo.full_name.toLowerCase(), normalize(repo, observedAt));
+      }
+    } else {
+      for (const { state, item, lastObservedAt } of entries) state.merged.set(key, { ...item, stale: true, lastObservedAt });
+    }
+  }
+  report('retained-repositories', retentionStart, retentionBefore);
+  const validationStart = Date.now(), validationBefore = { ...metrics };
+  const herdrValidation = { valid: 0, invalid: 0, cached: 0, rejected: [] };
+  for (const state of githubStates) {
+    const { category, result, merged, eligible, previousItems, request } = state;
+    const priorItems = new Map(previousItems.filter(item => typeof item.id === 'string').map(item => [item.id.toLowerCase(), item]));
+    const items = [];
+    for (const candidate of merged.values()) {
+      let item = candidate;
+      // A repository can be observed by several queries during the same run.
+      // Use its final metadata everywhere so categories and history agree.
+      if (!item.stale && repoCache.has(item.id.toLowerCase())) {
+        const repo = await repoCache.get(item.id.toLowerCase());
+        if (!repo || repo.archived || repo.fork) continue;
+        item = normalize(repo, observedAt);
+      }
+      if (!eligible(item)) continue;
+      if (category.validation === 'herdr-plugin') {
+        const validation = await validateHerdrPlugin(item.id, { request, now, previous: priorItems.get(item.id.toLowerCase())?.validation ?? null });
+        if (validation.cached) herdrValidation.cached++;
+        if (!validation.valid) {
+          herdrValidation.invalid++;
+          if (herdrValidation.rejected.length < 150) herdrValidation.rejected.push({ id: item.id, reason: validation.reason });
           continue;
         }
-        previousRefreshes++;
-        const repo = await fetchRepo(item.id, headers);
-        if (repo && !repo.archived && !repo.fork) merged.set(repo.full_name.toLowerCase(), normalize(repo));
+        herdrValidation.valid++;
+        item.validation = validation.evidence;
       }
+      items.push({ ...item, description: Array.from(String(item.description || '').trim()).slice(0, 500).join('') });
     }
-    for (const name of exclude) merged.delete(name.toLowerCase());
-    const items = [...merged.values()].filter(item => Number.isFinite(item.stars) && item.stars >= minStars && !matchesExclusion(item)).sort((a,b) => b.stars - a.stars || a.id.localeCompare(b.id));
-    for (const item of items) if (!staleIds.has(item.id.toLowerCase())) snapshots = snapshots.filter(row => !(row.id === item.id && row.date === date)).concat({ id: item.id, date, stars: item.stars });
-    categories.push({ id: category.id, name: category.name, ...(typeof category.group === 'string' && category.group.trim() ? { group: category.group.trim() } : {}), source: 'github', topic: category.topic || null, searches: mode === 'topic' ? searches : [], readmeSearches: mode === 'topic' ? readmeSearches : [], readmeStats, searchSort: mode === 'topic' ? 'stars' : null, searchLimit: mode === 'topic' ? limit : null, minStars, discovery: mode, metric: 'stars', items: items.map(item => ({ ...item, description: Array.from(String(item.description || '').trim()).slice(0, 500).join(''), periods: Object.fromEntries(positive.map(days => [String(days), staleIds.has(item.id.toLowerCase()) ? null : delta(snapshots,item.id,days,date)])) })) });
-    } finally { report(category.id, categoryStart, before); }
+    result.items = items.sort((a,b) => b.stars - a.stars || a.id.localeCompare(b.id));
+  }
+  if (herdrValidation.valid + herdrValidation.invalid) console.log('[collect] herdr-validation ' + JSON.stringify({ ...herdrValidation, rejectedOmitted: herdrValidation.invalid - herdrValidation.rejected.length }));
+  // Refuse an untrustworthy replacement before updating either file or spending
+  // additional API requests on optional owner profiles.
+  for (let i = 0; i < categories.length; i++) validatePublication(categories[i], settings.ecosystems[i], previousByCategory.get(categories[i].id), quality);
+  report('validation', validationStart, validationBefore);
+  const observations = new Map();
+  for (const category of categories) {
+    const metric = category.metric;
+    for (const item of category.items) if (!item.stale) observations.set(item.id, { id: item.id, date, [metric]: item[metric] });
+  }
+  snapshots = snapshots.filter(row => row.date !== date || !observations.has(row.id)).concat([...observations.values()]);
+  for (const category of categories) {
+    const metric = category.metric;
+    category.items = category.items.map(item => ({ ...item, periods: Object.fromEntries(positive.map(days => [String(days), item.stale ? null : delta(snapshots, item.id, days, date, metric)])) }));
   }
   // Owner metadata is shared across categories and refreshed weekly.
   const owners = {};
@@ -214,8 +364,6 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     const login = item.id.split('/')[0];
     ownerNames.set(login.toLowerCase(), login);
   }
-  logCategory();
-  const ownerStarted = Date.now(), ownerCalls = apiCalls;
   const ownerHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'ecosystem-rankings', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   const ownerStart = Date.now(), ownerBefore = { ...metrics };
   let ownerRequests = 0;
@@ -228,7 +376,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     if (cached) owners[key] = cached;
     if (cached?.fetchedAt && cached.fetchedAt >= daysAgo(date, 7) && Array.isArray(cached.projects)) continue;
     // Bound extra API traffic; uncached owners are picked up on subsequent runs.
-    if (ownerRequests >= 100) continue;
+    if (ownerRequests >= ownerRefreshLimit) continue;
     ownerRequests++;
     try {
       const response = await fetchWithRateLimitRetry('https://api.github.com/users/' + encodeURIComponent(login), { headers: ownerHeaders });
@@ -244,7 +392,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
         const result = await fetchWithRateLimitRetry('https://api.github.com/search/repositories?q=' + encodeURIComponent(query) + '&sort=stars&order=desc&per_page=6', { headers: ownerHeaders });
         if (result.ok) {
           const data = await result.json();
-          owners[key].projects = (data.items || []).filter(repo => !repo.fork && !repo.archived && repo.stargazers_count > 0).slice(0, 6).map(repo => ({ id: repo.full_name, stars: repo.stargazers_count }));
+          owners[key].projects = assertSearchResult(data, 'owner ' + login).filter(repo => !repo.fork && !repo.archived && repo.stargazers_count > 0).slice(0, 6).map(repo => ({ id: repo.full_name, stars: repo.stargazers_count }));
         }
       } catch (error) {
         console.warn('Owner projects unavailable for ' + login + ': ' + error.message);

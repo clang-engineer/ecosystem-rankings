@@ -102,7 +102,7 @@ Set `discovery: curated` to rank **only** the explicitly listed `repositories` (
 
 ## Automatic discovery with multiple queries
 
-`discovery: topic` combines a GitHub Topic search with up to five additional GitHub repository search queries. `repositories` remains an optional inclusion list for major projects missing from searches, and `exclude` removes known mismatches. Results are deduplicated case-insensitively and sorted by Stars.
+`discovery: topic` combines a GitHub Topic search with additional GitHub repository search queries. `repositories` remains an optional inclusion list for major projects missing from searches, and `exclude` removes known mismatches. Results are deduplicated case-insensitively and sorted by Stars.
 
 ```yaml
 - id: tmux-plugins
@@ -122,6 +122,59 @@ Set `discovery: curated` to rank **only** the explicitly listed `repositories` (
 Search results are candidates rather than guaranteed category members. GitHub repository search may include adjacent tools; use targeted queries and `exclude` to improve precision. Each query uses a GitHub Search API request and is subject to rate limits.
 
 For recurring classes of mismatches, set `exclude_patterns` to a list of regular expression strings. Each pattern is matched case-insensitively against the repository name and description separately. The filter applies to search results, explicit repositories, and retained results before ranking and recording new Stars snapshots. In YAML, use single quotes to preserve backslashes, for example `exclude_patterns: ['^awesome-', '\btheme generator\b']`.
+
+## Reliable collection and publication
+
+Repository search discovers candidates. A successful HTTP response is still checked for incomplete results, malformed item data, and pagination anomalies. Discovery and validation failures do not replace the previous rankings or history.
+
+Use publication checks to catch a successful search that no longer finds representative tools:
+
+```yaml
+quality:
+  reject_empty: true
+  max_drop_fraction: 0.5
+owner_refresh_limit: 20
+ecosystems:
+  - id: cli-search-tools
+    name: CLI Search & Interaction
+    source: github
+    discovery: topic
+    retain_previous: validated
+    searches:
+      - '"fuzzy finder" in:description'
+    expected_repositories:
+      - junegunn/fzf
+    min_stars: 1000
+    limit: 100
+```
+
+`expected_repositories` is an assertion on the final eligible results. It does not add repositories to discovery or bypass filters. Use `repositories` only for reviewed exceptions whose metadata cannot identify their category. An expected repository that becomes archived, drops below the Stars threshold, or changes role requires a policy review.
+
+`quality.reject_empty` rejects an empty category unless that category explicitly sets `allow_empty: true`. This exception is useful when no active repository currently meets the category's threshold. The threshold is not automatically relaxed to populate a category.
+
+`quality.max_drop_fraction` rejects a count decrease beyond the configured fraction when the category's classification policy is unchanged. It compares against the previous `policyHash`; a deliberate query or filter change establishes a new baseline. This is a publication check, not a minimum size requirement for a useful ecosystem.
+
+### Retaining previously discovered repositories
+
+- `retain_previous: false` rebuilds membership using the current discovery results.
+- `retain_previous: true` preserves the legacy behavior of retaining eligible previous entries.
+- `retain_previous: validated` retains entries only when the previous category has the same collector policy hash. Older output without this evidence, or output produced under different discovery and filtering rules, is not imported automatically.
+
+Eligible previous repositories are refreshed in order of their last observation, with a shared budget of 24 distinct repositories per run. Metadata obtained by another category in the same run is reused. Confirmed archives, forks, removed repositories, exclusions, and minimum Stars rules still apply.
+
+Each GitHub item records `lastObservedAt` and `stale`. An entry retained without refreshing its metadata has `stale: true`; its last known Stars remain visible, but it produces no new daily history observation and no period growth figure. This preserves known membership without presenting old measurements as new ones. When a repository appears in multiple categories, its last observation in the run is shared by every category and recorded once in history.
+
+`owner_refresh_limit` limits optional owner-profile refreshes to 0–100 per run (default 100). These enrichments run after the core publication checks and are not required for repository discovery.
+
+### Herdr manifest validation
+
+Set `validation: herdr-plugin` on a GitHub category to admit repositories only after checking a distributable `herdr-plugin.toml` at the root or in a subdirectory. The validator parses TOML, checks required metadata and executable entrypoints, and records manifest paths and the Git tree SHA in each item's `validation` evidence.
+
+The GitHub Topic is a discovery hint, not an installation requirement. A standalone application may provide a valid Herdr plugin in a subdirectory. External-host extensions without a Herdr manifest do not qualify for this validator. Fixture and documentation templates are excluded; installable plugin example collections can be identified separately in the evidence.
+
+Checks use immutable blob SHAs from the inspected tree. Unchanged trees reuse previous successful manifest checks. Incomplete trees and transport failures stop collection; they are not interpreted as proof that a plugin is absent. A rejected manifest includes a reason in the validator result. Static validation does not execute code or guarantee installation success or version compatibility.
+
+See the official [Herdr plugin reference](https://herdr.dev/tui/docs/plugins/) and [marketplace rules](https://herdr.dev/tui/docs/marketplace/) for the distinction between plugin installation and marketplace listing.
 
 ## Historical Stars pilot (not enabled in production)
 
