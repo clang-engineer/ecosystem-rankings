@@ -93,13 +93,15 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     const matchesExclusion = item => patterns.some(pattern => pattern.test(item.name || '') || pattern.test(item.description || ''));
     if (!Array.isArray(repositories) || repositories.some(name => !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(name))) throw Error(`Invalid repositories for ${category.id}`);
     if ((mode === 'curated' && repositories.length === 0) || (mode === 'topic' && !category.topic && !(category.searches?.length) && repositories.length === 0)) throw Error(`Provide topic, searches or repositories for ${category.id}`);
-    const searches = category.searches ?? [];
-    if (!Array.isArray(searches) || searches.length > 10 || searches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150)) throw Error(`Invalid searches for ${category.id}`);
+    let searches = category.searches ?? [];
+    if (!Array.isArray(searches) || searches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150)) throw Error(`Invalid searches for ${category.id}`);
+    searches = [...new Set(searches.map(q => q.trim()))];
     const limit = Math.min(1000, Math.max(1, Math.floor(Number(category.limit) || 20)));
     const minStars = category.min_stars ?? 0;
     if (!Number.isInteger(minStars) || minStars < 0) throw Error(`Invalid min_stars for ${category.id}`);
-    const readmeSearches = category.readme_searches ?? [];
-    if (!Array.isArray(readmeSearches) || readmeSearches.length > 3 || readmeSearches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150 || /\bin:/.test(q))) throw Error('Invalid readme_searches');
+    let readmeSearches = category.readme_searches ?? [];
+    if (!Array.isArray(readmeSearches) || readmeSearches.some(q => typeof q !== 'string' || !q.trim() || q.length > 150 || /\bin:/.test(q))) throw Error('Invalid readme_searches');
+    readmeSearches = [...new Set(readmeSearches.map(q => q.trim()))];
     const headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'ecosystem-rankings', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
     const request = async url => {
       const response = await fetchWithRateLimitRetry(url, { headers });
@@ -107,7 +109,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
       return response.json();
     };
     const normalize = repo => ({ id: repo.full_name, name: repo.name, description: repo.description || '', url: repo.html_url, stars: repo.stargazers_count, forks: repo.forks_count ?? null, createdAt: repo.created_at ?? null, pushedAt: repo.pushed_at ?? null, updatedAt: repo.updated_at ?? null, language: repo.language ?? null, license: repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION' ? repo.license.spdx_id : null, topics: repo.topics ?? [], homepage: repo.homepage || null });
-    const queries = mode === 'topic' ? [...(category.topic ? [`topic:${category.topic}`] : []), ...searches] : [];
+    const queries = mode === 'topic' ? [...new Set([...(category.topic ? [`topic:${category.topic}`] : []), ...searches])] : [];
     const merged = new Map();
     const previousItems = previousByCategory.get(category.id) || [];
     let readmeChecks = 0;
