@@ -1,0 +1,19 @@
+periods: [0]
+ecosystems:
+  - id: chrome-bookmarks
+    name: Chrome Bookmark Management and Sync
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - bookmarks
+      - bookmark manager
+      - bookmark sync
+
+  - id: chrome-tab-sessions
+    name: Chrome Tab and Session Management
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - tab manager
+      - tab session manager
+      - session restore

@@ -64,6 +64,25 @@ ecosystems:
 
 The collector writes `periods` and `defaultPeriod` into `rankings.json`; the Viewer requires no separate period attribute. Custom periods require historical snapshots of at least that age. History retention scales to the longest configured period (plus five days). JSON input remains supported via `--config` for backward compatibility.
 
+### Chrome Web Store snapshots
+
+```yaml
+ecosystems:
+  - id: chrome-workflow
+    name: Chrome Workflow & Planning
+    source: chrome-web-store
+    category_url: https://chromewebstore.google.com/category/extensions/productivity/workflow
+```
+
+Supply either `category_url` or a `searches` list of up to ten terms. With searches, the adapter merges extension cards from the initial results page of each term and deduplicates by store ID. From this repository, you can run the [bookmark and tab management example](templates/chrome-extensions.yml) without overwriting existing rankings:
+
+```sh
+node bin/cli.js collect --config templates/chrome-extensions.yml --output data/chrome-rankings.json --history data/chrome-history.json
+```
+
+The adapter ranks only the cards it discovers, not every extension on the store. The optional `limit` defaults to 50 and accepts 1–100. The JSON reports discovery, attempt, and ranking coverage. Displayed counts stay as strings (for example, `300K`) and equal displayed values share a rank. Missing counts have neither a value nor a rank. If a discovery page is unavailable or no counts can be read, the collector does not replace the previous output.
+
+This source is **snapshot-only**: it does not write history or growth deltas. Use the generated JSON directly; the bundled viewer does not yet render this source separately from GitHub Stars.
 
 ## Optional community discussions
 

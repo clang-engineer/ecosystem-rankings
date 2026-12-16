@@ -2,8 +2,13 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
-import { collectAppStore } from './appstore.js';
+import { collectAppStoreCategory } from './appstore.js';
+import { collectChromeWebStore } from './chrome-web-store.js';
 import { validateHerdrPlugin } from './herdr.js';
+const sourceAdapters = new Map([
+  ['appstore', collectAppStoreCategory],
+  ['chrome-web-store', collectChromeWebStore],
+]);
 const readJson = async (path, fallback) => { const raw = await readFile(path, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; }); return raw.trim() ? JSON.parse(raw) : fallback; };
 const daysAgo = (date, days) => new Date(new Date(date).getTime() - days * 86400000).toISOString().slice(0, 10);
 const repositoryId = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
@@ -148,9 +153,10 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   for (const category of settings.ecosystems) {
     const categoryStart = Date.now(), before = { ...metrics };
     try {
-    if (category.source === 'appstore') {
-      const items = await collectAppStore(category, {fetchImpl, previousItems: previousByCategory.get(category.id)?.items || []});
-      categories.push({id:category.id,name:category.name,group:category.group,source:'appstore',metric:'ratingsCount',country:category.country || 'us',searches:category.searches || [],policyHash:policyHash(category),items});
+    const adapter = sourceAdapters.get(category.source);
+    if (adapter) {
+      const { items, ...metadata } = await adapter(category, { fetchImpl, previousItems: previousByCategory.get(category.id)?.items || [] });
+      categories.push({ id: category.id, name: category.name, group: category.group, source: category.source, ...metadata, policyHash: policyHash(category), items });
       continue;
     }
     if (category.source !== 'github' || (category.topic && !/^[a-z0-9-]+$/i.test(category.topic))) throw Error(`Unsupported source or topic: ${category.id}`);
@@ -348,12 +354,13 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   for (let i = 0; i < categories.length; i++) validatePublication(categories[i], settings.ecosystems[i], previousByCategory.get(categories[i].id), quality);
   report('validation', validationStart, validationBefore);
   const observations = new Map();
-  for (const category of categories) {
+  const historyCategories = categories.filter(category => !category.snapshotOnly);
+  for (const category of historyCategories) {
     const metric = category.metric;
     for (const item of category.items) if (!item.stale) observations.set(item.id, { id: item.id, date, [metric]: item[metric] });
   }
   snapshots = snapshots.filter(row => row.date !== date || !observations.has(row.id)).concat([...observations.values()]);
-  for (const category of categories) {
+  for (const category of historyCategories) {
     const metric = category.metric;
     category.items = category.items.map(item => ({ ...item, periods: Object.fromEntries(positive.map(days => [String(days), item.stale ? null : delta(snapshots, item.id, days, date, metric)])) }));
   }

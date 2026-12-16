@@ -34,3 +34,10 @@ export async function collectAppStore(category, { fetchImpl = fetch, previousIte
   const include = (category.include_patterns || []).map(p => new RegExp(p,'iu'));
   return [...merged.values()].filter(item => item.ratingsCount >= min && !exclude.has(item.id.split(':')[2]) && (!include.length || ids.map(String).includes(item.id.split(':')[2]) || include.some(p => p.test(item.name || '') || p.test(item.description)))).sort((a,b)=>b.ratingsCount-a.ratingsCount || a.id.localeCompare(b.id)).slice(0,limit);
 }
+
+export async function collectAppStoreCategory(category, options) {
+  return {
+    metric: 'ratingsCount', country: category.country || 'us', searches: category.searches || [],
+    items: await collectAppStore(category, options),
+  };
+}
