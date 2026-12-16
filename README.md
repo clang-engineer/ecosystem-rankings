@@ -74,7 +74,7 @@ ecosystems:
     category_url: https://chromewebstore.google.com/category/extensions/productivity/workflow
 ```
 
-Supply either `category_url` or a `searches` list of up to ten terms. With searches, the adapter merges extension cards from the initial results page of each term and deduplicates by store ID. From this repository, you can run the [bookmark and tab management example](templates/chrome-extensions.yml) without overwriting existing rankings:
+Supply either `category_url` or a `searches` list of up to ten terms. With searches, the adapter merges extension cards from the initial results page of each term and deduplicates by store ID. From this repository, you can run the [Chrome extension discovery example](templates/chrome-extensions.yml) without overwriting existing rankings. It covers bookmarks, tabs, keyboard navigation, privacy, passwords, development, translation, reading, page capture, and media playback:
 
 ```sh
 node bin/cli.js collect --config templates/chrome-extensions.yml --output data/chrome-rankings.json --history data/chrome-history.json

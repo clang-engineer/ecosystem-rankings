@@ -17,3 +17,68 @@ ecosystems:
       - tab manager
       - tab session manager
       - session restore
+
+  - id: chrome-keyboard-navigation
+    name: Chrome Keyboard Navigation
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - keyboard navigation
+      - vim keyboard shortcuts
+
+  - id: chrome-ad-blocking-privacy
+    name: Chrome Ad Blocking and Privacy
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - ad blocker
+      - tracker blocker
+
+  - id: chrome-password-management
+    name: Chrome Password Management
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - password manager
+      - password autofill
+
+  - id: chrome-web-development
+    name: Chrome Web Development
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - web developer tools
+      - react developer tools
+      - json viewer
+
+  - id: chrome-translation
+    name: Chrome Translation and Dictionaries
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - web page translator
+      - dictionary translator
+
+  - id: chrome-reading-display
+    name: Chrome Reading and Display
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - reader mode
+      - dark mode
+
+  - id: chrome-page-capture
+    name: Chrome Page Capture and Clipping
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - page screenshot
+      - web clipper
+
+  - id: chrome-media-playback
+    name: Chrome Media Playback
+    group: Chrome Web Store
+    source: chrome-web-store
+    searches:
+      - video speed controller
+      - picture in picture
