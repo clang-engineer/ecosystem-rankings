@@ -48,6 +48,33 @@ function discover(html) {
   return entries;
 }
 
+// Preserve the store's rounded rating count, rather than inventing an exact count.
+const ratingCount = /(?<![\d,.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[KMB]?\+?)\s+ratings?\b(?!\s+are\b)/i;
+const dateLabel = '([A-Za-z]{3,9} \\d{1,2}, \\d{4})';
+function parseDate(label) {
+  const parts = label?.match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/);
+  if (!parts) return null;
+  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const month = months.findIndex(m => m === parts[1] || m.slice(0,3) === parts[1]);
+  if (month < 0) return null;
+  const day = Number(parts[2]), year = Number(parts[3]);
+  const date = new Date(Date.UTC(year, month, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0,10);
+}
+
+function listingMetrics(header, visible) {
+  // New listing header and the previous contiguous "4.4 (753 ratings)" layout.
+  const ratingMatch = header.match(/(?:^|\s)([0-5](?:\.\d+)?)\s+Ratings are updated daily\b/i)
+    || header.match(/(?:^|\s)([0-5](?:\.\d+)?)\s*\(\s*(?:\d[\d,.]*[KMB]?\+?)\s+ratings?\s*\)/i);
+  const rating = ratingMatch ? Number(ratingMatch[1]) : null;
+  const displayRatings = header.match(ratingCount)?.[1] ?? null;
+  const updatedLabel = header.match(new RegExp(dateLabel + '\\s+latest update\\b','i'))?.[1]
+    ?? visible.match(new RegExp('\\bDetails\\s+Version\\s+\\S+\\s+Updated\\s+' + dateLabel,'i'))?.[1];
+  return { rating: rating !== null && rating >= 0 && rating <= 5 ? rating : null,
+    displayRatings, updatedAt: parseDate(updatedLabel) };
+}
+
 function parseListing(html) {
   const page = markup(html);
   const name = text(page.match(/<title\b[^>]*>([^<]*)<\/title\s*>/i)?.[1] || '').replace(/ - Chrome Web Store$/, '');
@@ -56,7 +83,7 @@ function parseListing(html) {
   if (!name || name === 'Chrome Web Store' || button < 0) throw Error('Expected a Chrome Web Store listing header');
   const counts = [...visible.slice(0, button).matchAll(badge)];
   if (counts.length > 1) throw Error('Multiple users badges in the listing header');
-  return { name, displayUsers: counts[0]?.[1] ?? null };
+  return { name, displayUsers: counts[0]?.[1] ?? null, ...listingMetrics(visible.slice(0, button), visible) };
 }
 
 const sortValue = label => {
