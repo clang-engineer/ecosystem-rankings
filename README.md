@@ -82,7 +82,7 @@ node bin/cli.js collect --config templates/chrome-extensions.yml --output data/c
 
 The adapter ranks only the cards it discovers, not every extension on the store. The optional `limit` defaults to 50 and accepts 1–100. The JSON reports discovery, attempt, and ranking coverage. Displayed counts stay as strings (for example, `300K`) and equal displayed values share a rank. Missing counts have neither a value nor a rank. If a discovery page is unavailable or no counts can be read, the collector does not replace the previous output.
 
-This source is **snapshot-only**: it does not write history or growth deltas. Use the generated JSON directly; the bundled viewer does not yet render this source separately from GitHub Stars.
+This source is **snapshot-only**: it does not write history or growth deltas. The bundled viewer displays this source by its reported user-count ranks, without growth controls. Optional verified GitHub metadata can be supplied as `item.github` (`id` and `stars`); it never changes the user-count ranking.
 
 ## Optional community discussions
 
