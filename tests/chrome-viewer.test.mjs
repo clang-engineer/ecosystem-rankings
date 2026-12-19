@@ -26,7 +26,11 @@ test('Chrome snapshots use Users, preserve ties, and hide growth controls', () =
   assert.match(view.innerHTML,/data-period aria-label="랭킹 정렬" disabled/);
   assert.equal((view.innerHTML.match(/class="er-rank">01</g)||[]).length,2);
   assert.match(view.innerHTML,/2M/);
-  assert.match(view.innerHTML,/123 ★ GitHub/);
+  assert.match(view.innerHTML,/<span title="GitHub Stars">123 ★ GitHub<\/span>/);
+  assert.match(view.innerHTML,/>First<\/a><a class="er-github-link" href="https:\/\/github\.com\/owner\/repo"/);
+  assert.match(view.innerHTML,/aria-label="First GitHub 저장소"/);
+  assert.equal((view.innerHTML.match(/class="er-github-link"/g)||[]).length,1);
+  assert.equal((view.innerHTML.match(/href="https:\/\/github\.com\/owner\/repo"/g)||[]).length,1);
   assert.match(view.innerHTML,/★ 3\.8/);
   assert.match(view.innerHTML,/Example &amp; Co/);
   assert.match(view.innerHTML,/Capture &lt;screen&gt;/);
