@@ -75,6 +75,25 @@ function listingMetrics(header, visible) {
     displayRatings, updatedAt: parseDate(updatedLabel) };
 }
 
+// Only accept explicit listing publisher labels, not names inferred from descriptions.
+function listingIdentity(page) {
+  const attr = (tag, name) => tag.match(new RegExp('\\b' + name + '\\s*=\\s*(?:"([^"]*)"|\\x27([^\\x27]*)\\x27)', 'i'))?.slice(1).find(v => v !== undefined);
+  const meta = [...page.matchAll(/<meta\b[^>]*>/gi)].map(m => m[0])
+    .find(tag => attr(tag, 'name')?.toLowerCase() === 'description');
+  const summary = decode(attr(meta || '', 'content') || '').replace(/\s+/g, ' ').trim();
+  const description = summary.length > 240 ? summary.slice(0,239).trimEnd() + '…' : summary || null;
+
+  // Publisher link in the listing header; verified domains are shown as labels too.
+  const header = page.split(/Add to Chrome/i)[0];
+  const links = [...header.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)];
+  const candidates = links.filter(([,attrs]) =>
+    attr(attrs,'class')?.split(/\s+/).includes('cJI8ee') ||
+    attr(attrs,'data-publisher-id') !== undefined);
+  const publishers = [...new Set(candidates.map(([, ,label]) => text(label)).filter(label => label && label.length <= 200))];
+  const offeredBy = text(page.match(/<div\b[^>]*>\s*Offered by\s*<\/div>\s*<div\b[^>]*>([^<]*)<\/div>/i)?.[1] || '');
+  return { publisher: publishers.length === 1 ? publishers[0] : offeredBy && offeredBy.length <= 200 ? offeredBy : null, description };
+}
+
 function parseListing(html) {
   const page = markup(html);
   const name = text(page.match(/<title\b[^>]*>([^<]*)<\/title\s*>/i)?.[1] || '').replace(/ - Chrome Web Store$/, '');
@@ -83,7 +102,7 @@ function parseListing(html) {
   if (!name || name === 'Chrome Web Store' || button < 0) throw Error('Expected a Chrome Web Store listing header');
   const counts = [...visible.slice(0, button).matchAll(badge)];
   if (counts.length > 1) throw Error('Multiple users badges in the listing header');
-  return { name, displayUsers: counts[0]?.[1] ?? null, ...listingMetrics(visible.slice(0, button), visible) };
+  return { name, displayUsers: counts[0]?.[1] ?? null, ...listingMetrics(visible.slice(0, button), visible), ...listingIdentity(page) };
 }
 
 const sortValue = label => {

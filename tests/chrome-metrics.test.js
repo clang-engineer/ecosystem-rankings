@@ -29,3 +29,17 @@ test('missing or invalid fields are null and unrelated body ratings ignored',asy
   assert.equal(item.displayRatings,null);
   assert.equal(item.updatedAt,null);
 });
+
+test('reads the explicit header publisher and store short description',async()=>{
+  const item=await observe('<meta name="description" content="Record &amp; edit video"><a class="cJI8ee" href="https://example.com">example.com</a> 2M users');
+  assert.equal(item.publisher,'example.com');
+  assert.equal(item.description,'Record & edit video');
+});
+test('falls back to Offered by, never unrelated links',async()=>{
+  const item=await observe('<meta content="Keyboard navigation" name="description"><a href="https://example.com">Unrelated</a> 2M users','<div>Offered by</div><div>Actual Publisher</div>');
+  assert.equal(item.publisher,'Actual Publisher');
+  assert.equal(item.description,'Keyboard navigation');
+  const unknown=await observe('<a href="https://example.com">Unrelated</a> 2M users');
+  assert.equal(unknown.publisher,null);
+  assert.equal(unknown.description,null);
+});
