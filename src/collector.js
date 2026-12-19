@@ -102,6 +102,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
   const githubStates = [];
   const repoCache = new Map();
   const readmeCache = new Map();
+  const chromeGithubCache = new Map();
   const MAX_README_CHECKS = 12;
   const MAX_PREVIOUS_REFRESHES = 24;
   let lastSearchAt = 0;
@@ -155,7 +156,7 @@ export async function collect({ config, output, history, token, fetchImpl = fetc
     try {
     const adapter = sourceAdapters.get(category.source);
     if (adapter) {
-      const { items, ...metadata } = await adapter(category, { fetchImpl, previousItems: previousByCategory.get(category.id)?.items || [] });
+      const { items, ...metadata } = await adapter(category, { fetchImpl, token, githubCache: chromeGithubCache, previousItems: previousByCategory.get(category.id)?.items || [] });
       categories.push({ id: category.id, name: category.name, group: category.group, source: category.source, ...metadata, policyHash: policyHash(category), items });
       continue;
     }

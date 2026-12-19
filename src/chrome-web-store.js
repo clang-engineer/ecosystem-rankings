@@ -94,6 +94,67 @@ function listingIdentity(page) {
   return { publisher: publishers.length === 1 ? publishers[0] : offeredBy && offeredBy.length <= 200 ? offeredBy : null, description };
 }
 
+// Only inspect the extension's own publisher/header, overview, details and support,
+// never reviews or related extension cards. A reciprocal Store link is required.
+function repositoryId(raw) {
+  try {
+    const url = new URL(decode(raw));
+    if (url.origin !== 'https://github.com' || url.username || url.password) return null;
+    const [owner, repo] = url.pathname.split('/').slice(1);
+    if (![owner, repo].every(p => p && /^[a-z0-9_.-]+$/i.test(p) && p !== '.' && p !== '..')) return null;
+    if (['topics','orgs','users','marketplace','settings','search','features','sponsors'].includes(owner.toLowerCase())) return null;
+    const name = repo.replace(/\.git$/i,'');
+    return name ? owner + '/' + name : null;
+  } catch { return null; }
+}
+function githubCandidates(page) {
+  const sections = [...page.matchAll(/<section\b[^>]*>([\s\S]*?)<\/section>/gi)]
+    .map(m => m[1]).filter(section => ['Overview','Details','Support'].includes(text(section.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i)?.[1] || '')));
+  const listing = [page.split(/Add to Chrome/i)[0], ...sections].join(' ');
+  const links = [...decode(listing).matchAll(/https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/[^\s<>"'()[\]]*)?/gi)];
+  const ids = [...new Set(links.map(m => repositoryId(m[0].replace(/[.,;:]+$/,''))?.toLowerCase()).filter(Boolean))];
+  return ids.length <= 8 ? ids : [];
+}
+function storeId(raw) {
+  try {
+    const url = new URL(raw);
+    if (!['https://chromewebstore.google.com','https://chrome.google.com'].includes(url.origin) || url.username || url.password) return null;
+    return url.pathname.match(/^\/(?:webstore\/)?detail\/(?:[^/]+\/)?([a-p]{32})\/?$/)?.[1] ?? null;
+  } catch { return null; }
+}
+function readmeStoreIds(readme) {
+  return new Set([...readme.matchAll(/https:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com)\/[^\s<>"'()[\]]+/gi)]
+    .map(m => storeId(m[0].replace(/[.,;:]+$/,''))).filter(Boolean));
+}
+async function verifiedGithub(candidates, extensionId, {fetchImpl, token, githubCache}) {
+  const headers = {Accept:'application/vnd.github+json','User-Agent':'ecosystem-rankings',...(token ? {Authorization:'Bearer '+token} : {})};
+  const fetchRepo = async id => {
+    if (!githubCache.has(id)) githubCache.set(id,(async()=>{
+      try {
+        const endpoint='https://api.github.com/repos/'+id.split('/').map(encodeURIComponent).join('/');
+        const options={headers,redirect:'error',signal:AbortSignal.timeout(10000)};
+        const response=await fetchImpl(endpoint,options);
+        if (!response.ok) return null;
+        const repo=await response.json();
+        if (repo.private !== false || repo.full_name?.toLowerCase() !== id || !Number.isSafeInteger(repo.stargazers_count) || repo.stargazers_count < 0) return null;
+        const storeIds=new Set([storeId(repo.homepage)].filter(Boolean));
+        // A homepage already provides reciprocal evidence. Otherwise inspect its README.
+        try {
+          const readme=await fetchImpl(endpoint+'/readme',{...options,signal:AbortSignal.timeout(10000),headers:{...headers,Accept:'application/vnd.github.raw+json'}});
+          if (readme.ok) {
+            const body=await readme.text();
+            if (body.length <= 1_000_000) for (const id of readmeStoreIds(body)) storeIds.add(id);
+          }
+        } catch { /* A verified homepage remains available. */ }
+        return { id:repo.full_name, stars:repo.stargazers_count, storeIds };
+      } catch { return null; }
+    })());
+    return githubCache.get(id);
+  };
+  const matches=(await Promise.all(candidates.map(fetchRepo))).filter(repo=>repo?.storeIds.has(extensionId));
+  return matches.length === 1 ? {github:{id:matches[0].id,stars:matches[0].stars,verifiedBy:'reciprocal-store-link'}} : matches.length > 1 ? {githubMatchAmbiguous:true} : {};
+}
+
 function parseListing(html) {
   const page = markup(html);
   const name = text(page.match(/<title\b[^>]*>([^<]*)<\/title\s*>/i)?.[1] || '').replace(/ - Chrome Web Store$/, '');
@@ -102,7 +163,7 @@ function parseListing(html) {
   if (!name || name === 'Chrome Web Store' || button < 0) throw Error('Expected a Chrome Web Store listing header');
   const counts = [...visible.slice(0, button).matchAll(badge)];
   if (counts.length > 1) throw Error('Multiple users badges in the listing header');
-  return { name, displayUsers: counts[0]?.[1] ?? null, ...listingMetrics(visible.slice(0, button), visible), ...listingIdentity(page) };
+  return { name, displayUsers: counts[0]?.[1] ?? null, ...listingMetrics(visible.slice(0, button), visible), ...listingIdentity(page), githubCandidates: githubCandidates(page) };
 }
 
 const sortValue = label => {
@@ -128,7 +189,7 @@ async function fetchPage(url, fetchImpl) {
   return html + decoder.decode();
 }
 
-export async function collectChromeWebStore(category, { fetchImpl = fetch } = {}) {
+export async function collectChromeWebStore(category, { fetchImpl = fetch, token, githubCache = new Map() } = {}) {
   const pages = discoveryPages(category);
   const searchBased = category.searches !== undefined;
   const limit = category.limit ?? 50;
@@ -144,7 +205,9 @@ export async function collectChromeWebStore(category, { fetchImpl = fetch } = {}
   const observe = async ([id, url]) => {
     const item = { id: `chrome-web-store:${id}`, name: id, url, displayUsers: null, rank: null };
     try {
-      Object.assign(item, parseListing(await fetchPage(url, fetchImpl)));
+      const { githubCandidates, ...listing } = parseListing(await fetchPage(url, fetchImpl));
+      Object.assign(item, listing);
+      Object.assign(item, await verifiedGithub(githubCandidates, id, {fetchImpl, token, githubCache}));
       if (item.displayUsers === null) item.error = 'The store does not display a users badge';
     } catch (error) {
       item.error = error.message;
