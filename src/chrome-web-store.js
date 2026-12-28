@@ -27,9 +27,9 @@ function discoveryPages(category) {
   if (category.searches === undefined) return [categoryUrl(category.category_url)];
   if (category.category_url !== undefined) throw Error('Choose Chrome Web Store searches or category_url, not both');
   const { searches } = category;
-  if (!Array.isArray(searches) || !searches.length || searches.length > 10 || searches.some(term =>
+  if (!Array.isArray(searches) || !searches.length || searches.length > 20 || searches.some(term =>
     typeof term !== 'string' || !term.trim() || term.trim().length > 100 || /^\.{1,2}$/.test(term.trim()) || /[\x00-\x1f\x7f]/.test(term))) {
-    throw Error('Chrome Web Store searches must contain 1 to 10 non-empty terms of up to 100 characters');
+    throw Error('Chrome Web Store searches must contain 1 to 20 non-empty terms of up to 100 characters');
   }
   return [...new Set(searches.map(term => term.trim()))].map(term => origin + '/search/' + encodeURIComponent(term));
 }
@@ -195,12 +195,27 @@ export async function collectChromeWebStore(category, { fetchImpl = fetch, token
   const limit = category.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw Error('Chrome Web Store limit must be an integer from 1 to 100');
   const entries = new Map();
+  const discoveredPages = [];
   for (const page of pages) {
-    for (const [id, url] of discover(await fetchPage(page, fetchImpl))) {
+    const found = [...discover(await fetchPage(page, fetchImpl))];
+    discoveredPages.push(found);
+    for (const [id, url] of found) {
       if (!entries.has(id)) entries.set(id, url);
     }
   }
-  const selected = [...entries].slice(0, limit);
+  // Interleave search pages so earlier terms cannot consume the entire listing budget.
+  const selected = [];
+  const selectedIds = new Set();
+  const maxPageLength = Math.max(...discoveredPages.map(page => page.length));
+  for (let index = 0; index < maxPageLength && selected.length < limit; index++) {
+    for (const page of discoveredPages) {
+      const entry = page[index];
+      if (!entry || selectedIds.has(entry[0])) continue;
+      selectedIds.add(entry[0]);
+      selected.push([entry[0], entries.get(entry[0])]);
+      if (selected.length === limit) break;
+    }
+  }
   const items = [];
   const observe = async ([id, url]) => {
     const item = { id: `chrome-web-store:${id}`, name: id, url, displayUsers: null, rank: null };
